@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang xml:lang>
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Jose Thomas" />
+  <title>SAP</title>
+  <style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+
+ul.task-list[class]{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+font-size: inherit;
+width: 0.8em;
+margin: 0 0.8em 0.2em -1.6em;
+vertical-align: middle;
+}
+.display.math{display: block; text-align: center; margin: 0.5rem auto;}
+</style>
+  <style type="text/css">
+body {
+font-family: Georgia, "Times New Roman", "Liberation Serif", serif;
+font-size: 16px;
+line-height: 1.6;
+color: #1b1b1b;
+background: #fcfcfb;
+}
+.main-container { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+h1.title { font-size: 1.75em; font-weight: 700; line-height: 1.25; margin-top: 1.2em; }
+h3.subtitle { font-size: 1.05em; font-weight: 400; color: #52514e; font-style: italic; }
+h4.author, h4.date { font-size: 0.95em; font-weight: 400; color: #52514e; margin: 0.2em 0; }
+h1, h2, h3 { font-family: Georgia, serif; color: #111; }
+h1 { font-size: 1.35em; margin-top: 2em; border-bottom: 1px solid #d6d5d0; padding-bottom: 0.25em; }
+h2 { font-size: 1.12em; margin-top: 1.6em; }
+h3 { font-size: 1em; font-style: italic; }
+.header-section-number { margin-right: 0.4em; color: #52514e; }
+
+.summary-box {
+border-top: 2px solid #1b1b1b; border-bottom: 2px solid #1b1b1b;
+padding: 0.6em 0 0.4em; margin: 1.5em 0 2em; font-size: 0.95em;
+}
+.summary-box p { margin: 0.45em 0; }
+.summary-box strong { font-variant: small-caps; letter-spacing: 0.02em; }
+
+table { font-size: 0.85em; font-family: "Helvetica Neue", Arial, sans-serif;
+border-collapse: collapse; margin: 0.5em auto 1.5em; }
+table caption, .table caption {
+caption-side: top; text-align: left; color: #1b1b1b;
+font-family: Georgia, serif; font-size: 1.05em; padding-bottom: 0.4em;
+}
+table thead th { border-top: 2px solid #1b1b1b !important;
+border-bottom: 1px solid #1b1b1b !important; font-weight: 600; }
+table tbody tr:last-child td { border-bottom: 2px solid #1b1b1b !important; }
+table td, table th { padding: 3px 10px !important; }
+table tfoot td { font-size: 0.9em; color: #52514e; border: none !important; }
+
+.figure, div.figure { margin: 1.2em 0 1.8em; text-align: center; }
+p.caption, .caption { font-size: 0.88em; color: #3a3a38; text-align: left;
+margin-top: 0.4em; }
+code { font-size: 0.86em; }
+pre { font-size: 0.8em; background: #f3f2ee; border: none; }
+.references p, #refs p { font-size: 0.9em; padding-left: 1.5em; text-indent: -1.5em; }
+@media print {
+body { font-size: 11pt; background: #fff; }
+.main-container { max-width: none; }
+h1 { page-break-after: avoid; }
+.figure, table { page-break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Statistical Analysis Plan</h1>
+<p class="subtitle">D-penicillamine versus placebo in primary biliary
+cholangitis: a reanalysis of the Mayo Clinic PBC trial</p>
+<p class="author">Jose Thomas</p>
+<p class="date">Version 1.0 — 2 October 2026 (finalised before any
+outcome analysis)</p>
+</header>
+<h1 id="background-and-objective">1. Background and objective</h1>
+<p>Primary biliary cholangitis (PBC, formerly primary biliary cirrhosis)
+is a chronic, progressive autoimmune liver disease. Between 1974 and
+1984 the Mayo Clinic ran a double-blind, placebo-controlled randomised
+trial of D-penicillamine (DPCA) in PBC. The trial data are distributed
+with R’s <code>survival</code> package as <code>pbc</code> (Therneau
+&amp; Grambsch 2000; Fleming &amp; Harrington 1991, Appendix D).</p>
+<p><strong>Primary objective.</strong> Estimate the effect of
+randomisation to DPCA versus placebo on overall survival.</p>
+<p><strong>Secondary objectives.</strong> (i) Describe baseline
+characteristics of the randomised cohort; (ii) estimate the treatment
+effect adjusted for prespecified prognostic factors; (iii) quantify the
+prognostic association of baseline clinical and laboratory measures with
+survival.</p>
+<h1 id="study-design">2. Study design</h1>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Specification</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Design</td>
+<td>Randomised, double-blind, placebo-controlled, parallel-group, single
+centre</td>
+</tr>
+<tr class="even">
+<td>Arms</td>
+<td>DPCA (<code>trt = 1</code>) vs placebo (<code>trt = 2</code>)</td>
+</tr>
+<tr class="odd">
+<td>Enrolment</td>
+<td>January 1974 – May 1984</td>
+</tr>
+<tr class="even">
+<td>Data cut</td>
+<td>July 1986 (end of follow-up in the distributed data)</td>
+</tr>
+<tr class="odd">
+<td>Time origin</td>
+<td>Date of registration (randomisation)</td>
+</tr>
+<tr class="even">
+<td>Time scale</td>
+<td>Years since registration (days / 365.25)</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>pbc</code> data contain 418 patients: 312 randomised trial
+participants and 106 eligible patients who declined randomisation but
+consented to baseline measurements and survival follow-up. The
+non-randomised patients have no treatment assignment and have most
+laboratory variables missing by design.</p>
+<h1 id="analysis-populations">3. Analysis populations</h1>
+<ul>
+<li><strong>Randomised (ITT) population — primary.</strong> All 312
+randomised patients, analysed in the arm to which they were randomised.
+Used for every treatment comparison.</li>
+<li><strong>Full cohort — descriptive only.</strong> All 418 patients.
+Used only to describe the extent and pattern of missingness and to
+compare randomised and non-randomised patients on variables measured in
+both.</li>
+</ul>
+<h1 id="endpoints">4. Endpoints</h1>
+<ul>
+<li><strong>Primary endpoint: death from any cause.</strong> Patients
+who received a liver transplant are censored at the date of transplant;
+patients alive without transplant are censored at last contact. This
+targets the cause-specific hazard of death.</li>
+<li><strong>Secondary endpoint: transplant-free survival</strong>
+(composite of death or liver transplant, whichever occurs first).</li>
+</ul>
+<h1 id="statistical-methods">5. Statistical methods</h1>
+<h2 id="baseline-characteristics-table-1">5.1 Baseline characteristics
+(Table 1)</h2>
+<p>Summarised by arm and overall. Continuous variables: mean (SD) for
+approximately symmetric variables (age, albumin) and median [IQR]
+otherwise. Categorical variables: n (%). The number of missing values is
+shown for each variable. In line with CONSORT guidance, no hypothesis
+tests of baseline balance are performed; standardised mean differences
+(SMD) are reported instead, with |SMD| &gt; 0.10 flagged as a notable
+imbalance.</p>
+<h2 id="kaplanmeier-analysis">5.2 Kaplan–Meier analysis</h2>
+<p>Survival curves by arm will be estimated using the Kaplan–Meier
+method, with log–log 95% confidence intervals and a numbers-at-risk
+table. Median survival and survival probabilities at 5 and 10 years will
+be reported. Arms will be compared with the (unstratified) log-rank
+test. Median follow-up will be estimated with the reverse Kaplan–Meier
+method.</p>
+<h2 id="cox-proportional-hazards-models">5.3 Cox proportional hazards
+models</h2>
+<ul>
+<li><strong>Primary model (unadjusted):</strong>
+<code>Surv(time, death) ~ treatment</code>. The hazard ratio (DPCA vs
+placebo) with 95% Wald CI is the primary estimate.</li>
+<li><strong>Prespecified adjusted model:</strong> treatment + age (per
+10 years) + sex + oedema (none / untreated or resolved / despite
+diuretics) + log2 bilirubin + albumin + log2 prothrombin time +
+histologic stage (1–2 / 3 / 4) + log2 urine copper + log2 AST.
+Covariates were chosen a priori from the Mayo risk score and published
+PBC prognostic literature, not by data-driven selection. With roughly
+125 expected deaths and 12 model parameters, events per parameter exceed
+10.</li>
+<li>Skewed laboratory variables are log2-transformed so each HR is per
+doubling. Ties are handled with the Efron approximation.</li>
+</ul>
+<p><strong>Assumption checks.</strong> Proportional hazards will be
+assessed using scaled Schoenfeld residuals (<code>cox.zph</code>):
+global and per-covariate tests, plus plots. Functional form of
+continuous covariates will be checked with martingale residuals. If
+proportional hazards is clearly violated for a covariate, the model will
+be refitted stratifying on that covariate (if categorical) or with a
+time-varying coefficient, and both results reported. Violation for
+treatment would lead to reporting restricted mean survival time (RMST)
+at 10 years.</p>
+<h2 id="missing-data">5.4 Missing data</h2>
+<ul>
+<li><strong>Assessment.</strong> Missingness will be tabulated by
+variable and arm in both populations, and patterns examined. Missingness
+in the non-randomised cohort is structural (not collected) and is not
+imputed.</li>
+<li><strong>Primary handling.</strong> For the adjusted model in the
+randomised population, missing covariate values will be handled by
+multiple imputation by chained equations (<code>mice</code>), assuming
+missing at random. Imputation model: all model covariates, treatment,
+the event indicator and the Nelson–Aalen estimate of cumulative hazard
+(White &amp; Royston 2009), plus auxiliary variables (cholesterol,
+triglycerides, platelets, alkaline phosphatase, ascites, hepatomegaly,
+spiders). Predictive mean matching for continuous variables. m = 20
+imputations, 20 iterations, fixed seed. Estimates pooled with Rubin’s
+rules. Convergence checked with trace plots; imputed values compared
+with observed.</li>
+<li><strong>Unadjusted primary analysis</strong> has no missing data
+(treatment, time and status are complete).</li>
+</ul>
+<h2 id="sensitivity-analyses">5.5 Sensitivity analyses</h2>
+<ol type="1">
+<li>Adjusted model, complete-case analysis.</li>
+<li>Transplant-free survival (secondary endpoint): unadjusted and
+adjusted (MI).</li>
+<li>Competing risks: Aalen–Johansen cumulative incidence of death and of
+transplant by arm, treating them as competing events.</li>
+</ol>
+<h2 id="general-conventions">5.6 General conventions</h2>
+<p>Two-sided tests at α = 0.05. Results are reported as estimates with
+95% CIs. No adjustment for multiplicity is made for secondary analyses;
+these are interpreted as supportive. All analyses use R (≥ 4.3) with
+<code>survival</code>, <code>mice</code>, <code>survminer</code>. The
+full analysis is reproducible from <code>run_all.R</code>.</p>
+<h1 id="data-quality-control">6. Data quality control</h1>
+<p>Before analysis, a QC script
+(<code>R/01_build_analysis_data.R</code>) will check: uniqueness of
+patient ID; allowed codes for categorical variables; positive follow-up
+times; plausible ranges for laboratory values; internal consistency
+(e.g. treatment missing iff patient is non-randomised); and agreement of
+record counts with the published trial (418 total, 312 randomised). Each
+check is logged as PASS / WARN / FAIL. FAIL halts the pipeline. Derived
+variables are documented in a data dictionary.</p>
+<h1 id="deviations">7. Deviations</h1>
+<p>Any deviation from this plan will be listed, with reasons, in the
+final report.</p>
+<h1 id="references">References</h1>
+<ul>
+<li>Fleming TR, Harrington DP. <em>Counting Processes and Survival
+Analysis.</em> Wiley, 1991.</li>
+<li>Dickson ER, et al. Prognosis in primary biliary cirrhosis: model for
+decision making. <em>Hepatology</em> 1989;10:1–7.</li>
+<li>Therneau TM, Grambsch PM. <em>Modeling Survival Data: Extending the
+Cox Model.</em> Springer, 2000.</li>
+<li>White IR, Royston P. Imputing missing covariate values for the Cox
+model. <em>Stat Med</em> 2009;28:1982–98.</li>
+</ul>
+</body>
+</html>

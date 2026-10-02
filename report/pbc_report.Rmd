@@ -1,0 +1,835 @@
+---
+title: "D-penicillamine and survival in primary biliary cholangitis: a reanalysis of the Mayo Clinic randomised trial"
+subtitle: "Statistical analysis report"
+author: "Jose Thomas"
+date: "2 October 2026"
+output:
+  bookdown::html_document2:
+    number_sections: true
+    global_numbering: true
+    toc: false
+    fig_caption: true
+    self_contained: true
+    css: style.css
+    theme: null
+    highlight: null
+---
+
+```{r setup, include = FALSE}
+# Locate project root whether knitted from report/ or rendered via run_all.R
+if (!file.exists("data/adpbc.rds") && file.exists("../data/adpbc.rds")) {
+  knitr::opts_knit$set(root.dir = "..")
+}
+# Force a UTF-8 locale so en dashes and symbols render on any system
+for (loc in c("C.UTF-8", "en_US.UTF-8", "English_United States.utf8")) {
+  if (nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", loc)))) break
+}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center", dpi = 150, out.width = "100%")
+```
+
+```{r packages}
+suppressPackageStartupMessages({
+  library(survival)
+  library(survminer)
+  library(mice)
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(kableExtra)
+})
+source("R/functions.R")
+
+# Palette (validated categorical slots 1-2, light surface)
+col_dpca    <- "#2a78d6"
+col_placebo <- "#eb6834"
+arm_cols    <- c("Placebo" = col_placebo, "D-penicillamine" = col_dpca)
+ink         <- "#1b1b1b"
+ink2        <- "#52514e"
+
+theme_pub <- theme_classic(base_size = 11, base_family = "sans") +
+  theme(axis.text = element_text(colour = ink2),
+        axis.line = element_line(colour = "#9a9993", linewidth = 0.4),
+        axis.ticks = element_line(colour = "#9a9993", linewidth = 0.4),
+        legend.position = "top", legend.title = element_blank(),
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold", hjust = 0),
+        panel.grid.major.y = element_line(colour = "#ecebe7", linewidth = 0.3))
+```
+
+```{r analysis}
+# ===========================================================================
+# All estimation happens here so every number in the text is computed, never
+# typed. Later chunks only display these objects.
+# ===========================================================================
+adpbc <- readRDS("data/adpbc.rds")
+qc_log <- read.csv("output/qc_log.csv")
+dict   <- read.csv("data/data_dictionary.csv")
+
+r  <- subset(adpbc, randomised)          # primary (ITT) population
+nr <- subset(adpbc, !randomised)         # non-randomised follow-up cohort
+r$arm <- droplevels(r$arm)
+
+n_all <- nrow(adpbc); n_r <- nrow(r); n_nr <- nrow(nr)
+n_arm <- table(r$arm)
+ev    <- table(r$arm, r$status_cr)
+
+# ---- Follow-up -------------------------------------------------------------
+# Reverse Kaplan-Meier: anyone not dead is "censored at follow-up end"
+fu   <- survfit(Surv(time_yr, death == 0) ~ 1, data = r)
+fu_q <- quantile(fu, c(.25, .5, .75))$quantile
+
+# ---- Kaplan-Meier ----------------------------------------------------------
+km    <- survfit(Surv(time_yr, death) ~ arm, data = r, conf.type = "log-log")
+lr    <- survdiff(Surv(time_yr, death) ~ arm, data = r)
+lr_p  <- pchisq(lr$chisq, df = 1, lower.tail = FALSE)
+km_tab <- summary(km)$table
+km_at  <- function(fit, t) {
+  s <- summary(fit, times = t, extend = TRUE)
+  data.frame(arm = sub("arm=", "", s$strata), time = s$time,
+             surv = s$surv, lo = s$lower, hi = s$upper, n.risk = s$n.risk)
+}
+km5  <- km_at(km, 5); km10 <- km_at(km, 10)
+
+km_tx    <- survfit(Surv(time_yr, death_tx) ~ arm, data = r, conf.type = "log-log")
+lr_tx    <- survdiff(Surv(time_yr, death_tx) ~ arm, data = r)
+lr_tx_p  <- pchisq(lr_tx$chisq, df = 1, lower.tail = FALSE)
+
+# ---- Cox: primary unadjusted -----------------------------------------------
+fit_un   <- coxph(Surv(time_yr, death) ~ arm, data = r, ties = "efron")
+hr_un    <- tidy_cox(fit_un)
+fit_un_tx <- coxph(Surv(time_yr, death_tx) ~ arm, data = r)
+hr_un_tx <- tidy_cox(fit_un_tx)
+
+# ---- Prespecified adjusted model -------------------------------------------
+rhs <- "arm + age10 + sex + edema + log2_bili + albumin + log2_protime +
+        stage_grp + log2_copper + log2_ast"
+f_adj    <- as.formula(paste("Surv(time_yr, death) ~", rhs))
+f_adj_tx <- as.formula(paste("Surv(time_yr, death_tx) ~", rhs))
+adj_vars <- c("arm", "age10", "sex", "edema", "log2_bili", "albumin",
+              "log2_protime", "stage_grp", "log2_copper", "log2_ast")
+
+# Complete-case (sensitivity)
+fit_cc    <- coxph(f_adj, data = r)
+fit_cc_tx <- coxph(f_adj_tx, data = r)
+n_cc      <- fit_cc$n; ev_cc <- fit_cc$nevent
+
+# ---- Multiple imputation (primary handling for the adjusted model) ---------
+r$H_death <- nelsonaalen(r, time_yr, death)
+r$H_dtx   <- nelsonaalen(r, time_yr, death_tx)
+imp_vars <- c("time_yr", "death", "death_tx", "H_death", "H_dtx", adj_vars,
+              "log2_chol", "log2_trig", "platelet", "log2_alkphos",
+              "ascites", "hepato", "spiders")
+imp_dat <- r[, imp_vars]
+imp_dat[] <- lapply(imp_dat, function(x) { attr(x, "label") <- NULL; x })
+
+ini  <- mice(imp_dat, maxit = 0, printFlag = FALSE)
+pred <- ini$predictorMatrix
+pred[, "time_yr"] <- 0                  # use cumulative hazard, not raw time
+meth <- ini$method                       # pmm for every incomplete numeric var
+M <- 20
+imp <- mice(imp_dat, m = M, maxit = 20, method = meth,
+            predictorMatrix = pred, seed = 20261002, printFlag = FALSE)
+imp_logged <- imp$loggedEvents
+imputed_vars <- names(meth)[meth != ""]
+
+fits_mi    <- as.mira(lapply(complete(imp, "all"),
+                             function(d) coxph(f_adj, data = d, model = TRUE, x = TRUE)))
+fits_mi_tx <- as.mira(lapply(complete(imp, "all"),
+                             function(d) coxph(f_adj_tx, data = d)))
+hr_mi    <- tidy_pool(pool(fits_mi, dfcom = Inf))
+hr_mi_tx <- tidy_pool(pool(fits_mi_tx, dfcom = Inf))
+hr_cc    <- tidy_cox(fit_cc)
+hr_cc_tx <- tidy_cox(fit_cc_tx)
+
+# ---- Proportional hazards --------------------------------------------------
+zph_un <- cox.zph(fit_un)
+zph_cc <- cox.zph(fit_cc)
+zph_mi_global <- vapply(fits_mi$analyses,
+                        function(f) cox.zph(f)$table["GLOBAL", "p"], numeric(1))
+zph_mi_protime <- vapply(fits_mi$analyses,
+                         function(f) cox.zph(f)$table["log2_protime", "p"], numeric(1))
+
+# Time-varying effect of prothrombin time (SAP 5.3 remedy), pooled over MI
+f_tt <- as.formula(paste("Surv(time_yr, death) ~", rhs, "+ tt(log2_protime)"))
+fits_tt <- as.mira(lapply(complete(imp, "all"), function(d)
+  coxph(f_tt, data = d, tt = function(x, t, ...) x * log(t))))
+hr_tt <- tidy_pool(pool(fits_tt, dfcom = Inf))
+
+# ---- Post hoc: penalised splines for non-linear covariate effects --------
+# Not in the SAP; added after martingale plots (see Deviations). Complete case.
+f_ps <- Surv(time_yr, death) ~ arm + age10 + sex + edema +
+  pspline(log2_bili, df = 3) + pspline(albumin, df = 3) +
+  pspline(log2_protime, df = 3) + stage_grp + log2_copper + log2_ast
+fit_ps <- coxph(f_ps, data = r)
+ps_sum <- summary(fit_ps)$coefficients
+ps_idx <- grep("pspline", rownames(ps_sum))
+ps_nonlin_p <- setNames(ps_sum[ps_idx[c(2, 4, 6)], "p"],
+                        c("bilirubin", "albumin", "prothrombin time"))
+b_ps  <- unname(coef(fit_ps)[1]); se_ps <- sqrt(fit_ps$var[1, 1])
+hr_ps <- data.frame(term = "armD-penicillamine", estimate = exp(b_ps),
+                    conf.low = exp(b_ps - 1.96 * se_ps),
+                    conf.high = exp(b_ps + 1.96 * se_ps),
+                    p.value = 2 * pnorm(-abs(b_ps / se_ps)))
+
+# ---- Competing risks: Aalen-Johansen ----------------------------------------
+cr <- survfit(Surv(time_yr, status_cr) ~ arm, data = r)
+cr_at <- function(t) {
+  s <- summary(cr, times = t, extend = TRUE)
+  st <- s$states
+  out <- data.frame(arm = rep(sub("arm=", "", s$strata), each = 1), time = t)
+  for (k in c("Death", "Transplant")) {
+    j <- match(k, st)
+    out[[k]]  <- s$pstate[, j]
+    out[[paste0(k, "_lo")]] <- s$lower[, j]
+    out[[paste0(k, "_hi")]] <- s$upper[, j]
+  }
+  out
+}
+cr5 <- cr_at(5); cr10 <- cr_at(10)
+
+# ---- Missing data: MAR plausibility check ----------------------------------
+r$miss_lipid <- as.integer(is.na(r$chol) | is.na(r$trig))
+mar_fit <- glm(miss_lipid ~ arm + age10 + sex + log2_bili + albumin +
+                 stage_grp + death, family = binomial, data = r)
+mar_or  <- exp(cbind(coef(mar_fit), confint.default(mar_fit)))
+mar_p   <- summary(mar_fit)$coefficients[, 4]
+n_lipid_both <- sum(is.na(r$chol) & is.na(r$trig))
+n_lipid_any  <- sum(r$miss_lipid)
+
+# ---- Convenience accessors for inline text ---------------------------------
+get_hr <- function(tab, term = "armD-penicillamine", d = 2)
+  with(tab[tab$term == term, ], fmt_ci(estimate, conf.low, conf.high, d))
+get_p  <- function(tab, term = "armD-penicillamine")
+  fmt_p(tab$p.value[tab$term == term])
+pct <- function(x, d = 1) paste0(fmt_num(100 * x, d), "%")
+km_cell <- function(tab, a) with(tab[tab$arm == a, ],
+  sprintf("%s (%s–%s)", pct(surv), fmt_num(100 * lo, 1), fmt_num(100 * hi, 1)))
+med_cell <- function(a) {
+  row <- km_tab[paste0("arm=", a), ]
+  ci_hi <- if (is.na(row["0.95UCL"])) "NE" else fmt_num(row["0.95UCL"], 1)
+  sprintf("%s (%s–%s)", fmt_num(row["median"], 1),
+          fmt_num(row["0.95LCL"], 1), ci_hi)
+}
+spec <- data.frame(
+  var = c("age", "sex", "ascites", "hepato", "spiders", "edema", "stage",
+          "bili", "albumin", "protime", "copper", "alk.phos", "ast", "chol",
+          "trig", "platelet"),
+  label = c("Age, years", "Sex", "Ascites", "Hepatomegaly", "Spider angiomata",
+            "Oedema", "Histologic stage", "Bilirubin, mg/dL", "Albumin, g/dL",
+            "Prothrombin time, s", "Urine copper, µg/day",
+            "Alkaline phosphatase, U/L", "AST, U/mL", "Cholesterol, mg/dL",
+            "Triglycerides, mg/dL", "Platelets, ×10³/mm³"),
+  type = c("mean", "cat", "bin", "bin", "bin", "cat", "cat", "median", "mean",
+           "median", "median", "median", "median", "median", "median", "median"),
+  stringsAsFactors = FALSE)
+t1 <- make_table1(r, "arm", spec)
+
+smd_abs <- abs(na.omit(t1$SMD))
+smd_rows <- t1[!is.na(t1$SMD), ]
+smd_rows <- smd_rows[order(-abs(smd_rows$SMD)), ][1:3, ]
+smd_top_txt <- paste0(
+  paste(sprintf("%s (SMD %s)", sub(",.*", "", tolower(smd_rows$Characteristic)),
+                fmt_num(abs(smd_rows$SMD), 2))[1:2], collapse = ", "),
+  " and ", sprintf("%s (SMD %s)", sub(",.*", "", tolower(smd_rows$Characteristic[3])),
+                   fmt_num(abs(smd_rows$SMD[3]), 2)))
+n_qc <- table(factor(qc_log$result, levels = c("PASS", "WARN", "FAIL")))
+```
+
+<div class="summary-box">
+
+**Background.** D-penicillamine (DPCA) was evaluated as a disease-modifying therapy
+for primary biliary cholangitis (PBC) in a double-blind, placebo-controlled trial at
+the Mayo Clinic (1974–1984). We reanalysed the publicly available trial data under a
+prespecified statistical analysis plan.
+
+**Methods.** The primary population comprised all `r n_r` randomised patients
+analysed by intention to treat. The primary endpoint was death from any cause, with
+liver transplantation treated as censoring. Survival was described with Kaplan–Meier
+estimates and compared with the log-rank test; the treatment effect was estimated with
+Cox proportional hazards models, unadjusted (primary) and adjusted for ten
+prespecified prognostic factors. Missing covariate values were handled by multiple
+imputation (m = `r M`).
+
+**Results.** Over a median follow-up of `r fmt_num(fu_q[2], 1)` years,
+`r ev["D-penicillamine", "Death"]` of `r n_arm["D-penicillamine"]` patients
+assigned DPCA and `r ev["Placebo", "Death"]` of `r n_arm["Placebo"]` assigned
+placebo died. Ten-year survival was `r pct(km10$surv[km10$arm == "D-penicillamine"])`
+with DPCA and `r pct(km10$surv[km10$arm == "Placebo"])` with placebo (log-rank
+p = `r fmt_p(lr_p)`). The unadjusted hazard ratio for death was
+`r get_hr(hr_un)`; after adjustment it was `r get_hr(hr_mi)`. Bilirubin, age,
+albumin, oedema and prothrombin time were strong independent predictors of death.
+Results were consistent for transplant-free survival and in complete-case analyses.
+
+**Conclusions.** There was no evidence that DPCA improves survival in PBC. Baseline
+disease severity, not treatment assignment, determined prognosis.
+
+</div>
+
+# Introduction
+
+Primary biliary cholangitis is a chronic autoimmune cholestatic liver disease that
+progresses to cirrhosis and liver failure. In the 1970s and 1980s, D-penicillamine
+was investigated as a therapy because of its copper-chelating and immunomodulatory
+properties. The Mayo Clinic trial is one of the best-known trials of DPCA in PBC, and
+its data later underpinned the Mayo risk score for PBC prognosis [1].
+
+The objectives of this reanalysis, fixed in the statistical analysis plan (SAP v1.0)
+before any outcome analysis, were to estimate the effect of DPCA versus placebo on
+overall survival, to describe the trial population, and to quantify the prognostic
+value of baseline clinical and laboratory measures.
+
+# Methods
+
+## Data source and study design
+
+Data were taken from the `pbc` dataset in the R `survival` package (version
+`r packageVersion("survival")`), which reproduces Appendix D of Fleming and
+Harrington [2]. Patients were enrolled between January 1974 and May 1984 and
+followed until July 1986. Of `r n_all` eligible patients, `r n_r` were randomised
+to DPCA or placebo; the remaining `r n_nr` declined randomisation but consented to
+baseline measurements and survival follow-up. Time zero was the date of registration.
+
+## Populations and endpoints
+
+All treatment comparisons used the randomised (intention-to-treat) population. The
+non-randomised cohort was used only to describe missing data. The **primary
+endpoint** was death from any cause; patients who received a liver transplant were
+censored at transplant, so that the analysis targets the cause-specific hazard of
+death. The **secondary endpoint** was transplant-free survival (death or transplant).
+
+## Data quality control and analysis dataset
+
+A scripted QC process (`R/01_build_analysis_data.R`) ran `r nrow(qc_log)` checks
+covering structure, randomisation consistency, outcome coding, categorical codes,
+physiological ranges, statistical outliers and missingness. Each check was classed as
+PASS, WARN (reviewed and retained) or FAIL (halts the pipeline). The analysis dataset
+(ADPBC) adds derived endpoint indicators, years of follow-up, grouped histologic stage
+(stages 1 and 2 combined because only `r sum(r$stage == 1)` randomised patients had stage 1), and log~2~-transformed
+laboratory values. All derivations are documented in a data dictionary (Appendix B).
+
+## Statistical analysis
+
+Baseline characteristics were summarised by arm as mean (SD), median [IQR] or
+n (%). Following CONSORT guidance, baseline balance was described with standardised
+mean differences (SMD) rather than significance tests. SMDs for skewed laboratory
+variables were computed on the log scale.
+
+Survival was estimated with the Kaplan–Meier method using log–log confidence
+intervals, and arms were compared with the log-rank test. Median follow-up was
+estimated with the reverse Kaplan–Meier method. Hazard ratios (HRs) were estimated
+with Cox proportional hazards models using Efron's method for ties. The primary
+model included treatment only. The prespecified adjusted model added age (per 10
+years), sex, oedema (none / untreated or resolved / despite diuretics), bilirubin,
+albumin, prothrombin time, histologic stage, urine copper and AST. Bilirubin,
+prothrombin time, copper and AST entered on the log~2~ scale, so their HRs are per
+doubling. The proportional hazards assumption was assessed with scaled Schoenfeld
+residuals and functional form with martingale residuals.
+
+## Missing data
+
+Missingness was tabulated by variable and population. For the adjusted models,
+missing covariate values in the randomised population were imputed by multiple
+imputation by chained equations (`mice`, predictive mean matching), assuming data
+were missing at random. Following White and Royston [3], the imputation
+model included the event indicators and the Nelson–Aalen cumulative hazard for both
+endpoints in place of raw follow-up time, all analysis-model covariates, and
+auxiliary variables (cholesterol, triglycerides, platelets, alkaline phosphatase,
+ascites, hepatomegaly, spider angiomata). We created `r M` imputed datasets after
+20 iterations each (seed 20261002) and pooled estimates with Rubin's rules, using a
+large-sample normal reference distribution for the Cox coefficients. A
+complete-case analysis was a prespecified sensitivity analysis.
+
+## Sensitivity analyses
+
+Prespecified sensitivity analyses were: (i) complete-case adjusted model;
+(ii) transplant-free survival; and (iii) cumulative incidence of death and of
+transplant as competing events (Aalen–Johansen estimator). All tests were two-sided
+at α = 0.05. Analyses used R `r paste(R.version$major, R.version$minor, sep = ".")`
+with the `survival` [6] and `mice` [7] packages.
+
+# Results
+
+## Study population and data quality
+
+The QC process returned `r n_qc["PASS"]` PASS, `r n_qc["WARN"]` WARN and
+`r n_qc["FAIL"]` FAIL results (Appendix A). The record count (`r n_all`
+patients, `r n_r` randomised) matched the published trial, patient identifiers were
+unique, and treatment was missing exactly for the non-randomised block. No values
+fell outside physiological limits. Review flags were one non-randomised patient with
+follow-up of 13.1 years (beyond the nominal 12.5-year study span), a small number of
+extreme cholesterol and prothrombin-time values that are clinically plausible in
+advanced cholestatic disease, and expected missingness in four laboratory variables.
+All flagged records were retained.
+
+`r n_arm["Placebo"]` patients were randomised to placebo and
+`r n_arm["D-penicillamine"]` to DPCA. Over a median follow-up of
+`r fmt_num(fu_q[2], 1)` years (IQR `r fmt_num(fu_q[1], 1)`–`r fmt_num(fu_q[3], 1)`),
+`r sum(ev[, "Death"])` patients died and `r sum(ev[, "Transplant"])` received a
+liver transplant.
+
+
+## Baseline characteristics
+
+Baseline characteristics were reasonably balanced between arms (Table \@ref(tab:table1)).
+The cohort was predominantly female (`r pct(mean(r$sex == "Female"), 0)`), with a mean
+age of `r fmt_num(mean(r$age), 1)` years, and most patients had advanced histologic
+disease (`r pct(mean(r$stage_grp != "1-2"), 0)` at stage 3 or 4). Only
+`r sum(smd_abs > 0.1)` of `r length(smd_abs)` characteristics had an
+absolute SMD above 0.10 and none exceeded `r fmt_num(ceiling(max(smd_abs) * 10) / 10, 1)`.
+The largest imbalances were in `r smd_top_txt`. Patients assigned DPCA were on average
+`r fmt_num(diff(tapply(r$age, r$arm, mean)), 1)` years older. These differences are
+consistent with chance under randomisation, and age, stage and other prognostic factors
+were included in the prespecified adjusted model.
+
+
+```{r table1}
+t1_show <- t1
+t1_show$SMD <- ifelse(is.na(t1$SMD), "", formatC(abs(t1$SMD), format = "f", digits = 2))
+ind <- which(t1_show$indent)
+t1_show$indent <- NULL
+kbl(t1_show, caption = "Baseline characteristics of the randomised population.",
+    align = c("l", "c", "c", "c", "c"), row.names = FALSE) |>
+  kable_classic(full_width = FALSE, html_font = "inherit") |>
+  add_indent(ind) |>
+  footnote(general = paste(
+    "Values are mean (SD), median [IQR] or n (%). Percentages use non-missing",
+    "values as denominator. SMD = absolute standardised mean difference",
+    "(computed on the log scale for skewed laboratory variables; multivariate",
+    "SMD for categorical variables with more than two levels).",
+    "AST = aspartate aminotransferase."), general_title = "")
+```
+
+## Missing data
+
+In the randomised population, treatment, follow-up, outcome and all clinical signs
+were complete. Missing values were confined to cholesterol
+(`r sum(is.na(r$chol))`, `r pct(mean(is.na(r$chol)))`), triglycerides
+(`r sum(is.na(r$trig))`, `r pct(mean(is.na(r$trig)))`), platelets
+(`r sum(is.na(r$platelet))`) and urine copper (`r sum(is.na(r$copper))`)
+(Table \@ref(tab:missing)). Cholesterol and triglycerides were usually missing
+together (`r n_lipid_both` of `r n_lipid_any` patients with either missing). In the
+non-randomised cohort, missingness was structural: only the core variables
+recorded for all eligible patients were collected. Those patients were therefore not
+imputed and do not enter any treatment comparison.
+
+Missingness of lipid values was not clearly associated with treatment arm
+(OR `r fmt_ci(mar_or["armD-penicillamine", 1], mar_or["armD-penicillamine", 2], mar_or["armD-penicillamine", 3])`)
+or death (OR `r fmt_ci(mar_or["death", 1], mar_or["death", 2], mar_or["death", 3])`,
+p = `r fmt_p(mar_p["death"])`) in a logistic model including observed baseline
+covariates, which supports (but cannot prove) a missing-at-random assumption.
+Because cholesterol, triglycerides and platelets are auxiliary variables only,
+the complete-case adjusted model lost just `r n_r - n_cc` patients (those missing
+urine copper).
+
+```{r missing}
+mvars <- c(chol = "Cholesterol", trig = "Triglycerides", copper = "Urine copper",
+           platelet = "Platelets", ascites = "Ascites", hepato = "Hepatomegaly",
+           spiders = "Spider angiomata", alk.phos = "Alkaline phosphatase",
+           ast = "AST", protime = "Prothrombin time", stage = "Histologic stage")
+miss_cell <- function(d, v) fmt_pct(sum(is.na(d[[v]])), nrow(d))
+miss_df <- data.frame(
+  Variable = unname(mvars),
+  Placebo = sapply(names(mvars), function(v) miss_cell(subset(r, arm == "Placebo"), v)),
+  DPCA    = sapply(names(mvars), function(v) miss_cell(subset(r, arm == "D-penicillamine"), v)),
+  NonRand = sapply(names(mvars), function(v) miss_cell(nr, v)),
+  Handling = c("Imputed (auxiliary)", "Imputed (auxiliary)", "Imputed (model covariate)",
+               "Imputed (auxiliary)", rep("Complete in randomised", 7)),
+  row.names = NULL, check.names = FALSE)
+names(miss_df) <- c("Variable",
+                    sprintf("Placebo (N = %d)", n_arm["Placebo"]),
+                    sprintf("D-penicillamine (N = %d)", n_arm["D-penicillamine"]),
+                    sprintf("Non-randomised (N = %d)", n_nr),
+                    "Handling in randomised population")
+kbl(miss_df, caption = "Missing values, n (%), by population. Variables complete in all 418 patients (age, sex, oedema, bilirubin, albumin, follow-up and status) are omitted.",
+    align = "lcccl") |>
+  kable_classic(full_width = FALSE, html_font = "inherit") |>
+  add_header_above(c(" " = 1, "Randomised" = 2, " " = 2))
+```
+
+## Overall survival
+
+Kaplan–Meier curves for the two arms crossed several times, with no consistent
+separation over follow-up (Figure \@ref(fig:km)), and the log-rank test showed no difference
+(χ² = `r fmt_num(lr$chisq, 2)`, p = `r fmt_p(lr_p)`). Estimated median survival was
+`r fmt_num(km_tab["arm=D-penicillamine", "median"], 1)` years with DPCA and
+`r fmt_num(km_tab["arm=Placebo", "median"], 1)` years with placebo
+(Table \@ref(tab:kmtab)).
+
+```{r km, fig.width = 8, fig.height = 6.2, fig.cap = "Kaplan–Meier estimates of overall survival by randomised arm (transplant censored). Shaded bands are pointwise 95% log–log confidence intervals; tick marks show censoring. Numbers at risk are shown below the plot."}
+p_km <- ggsurvplot(
+  km, data = r, conf.int = TRUE, conf.int.alpha = 0.12,
+  palette = unname(arm_cols[levels(r$arm)]),
+  legend.labs = levels(r$arm), legend.title = "",
+  xlab = "Years since randomisation", ylab = "Survival probability",
+  break.time.by = 2, xlim = c(0, 12.5), surv.scale = "percent",
+  censor.shape = "|", censor.size = 2.5, size = 0.8,
+  risk.table = TRUE, risk.table.height = 0.22, risk.table.y.text = TRUE,
+  risk.table.y.text.col = TRUE, tables.theme = theme_cleantable(),
+  fontsize = 3.4, ggtheme = theme_pub)
+p_km$plot <- p_km$plot +
+  annotate("text", x = 0.3, y = 0.1, hjust = 0, size = 3.5, colour = ink,
+           label = sprintf("HR %s\nLog-rank p = %s",
+                           get_hr(hr_un), fmt_p(lr_p)))
+print(p_km)
+```
+
+```{r kmtab}
+km_df <- data.frame(
+  Arm = levels(r$arm),
+  N = as.integer(n_arm[levels(r$arm)]),
+  Deaths = as.integer(ev[levels(r$arm), "Death"]),
+  Transplants = as.integer(ev[levels(r$arm), "Transplant"]),
+  `Median survival, years (95% CI)` = sapply(levels(r$arm), med_cell),
+  `5-year survival, % (95% CI)`  = sapply(levels(r$arm), function(a) km_cell(km5, a)),
+  `10-year survival, % (95% CI)` = sapply(levels(r$arm), function(a) km_cell(km10, a)),
+  check.names = FALSE, row.names = NULL)
+kbl(km_df, caption = "Events and Kaplan–Meier estimates of overall survival by arm.",
+    align = "lrrrccc") |>
+  kable_classic(full_width = FALSE, html_font = "inherit") |>
+  footnote(general = sprintf(
+    "Transplanted patients are censored at transplant. Log-rank test: χ² = %s on 1 df, p = %s. NE = not estimable (upper confidence limit not reached).",
+    fmt_num(lr$chisq, 2), fmt_p(lr_p)), general_title = "")
+```
+
+## Cox proportional hazards models
+
+In the primary unadjusted Cox model, the hazard ratio for death with DPCA versus
+placebo was `r get_hr(hr_un)` (p = `r get_p(hr_un)`). Adjustment for prespecified
+prognostic factors, using multiply imputed data, gave an HR of `r get_hr(hr_mi)`
+(p = `r get_p(hr_mi)`); the complete-case estimate was almost identical,
+`r get_hr(hr_cc)` (Table \@ref(tab:coxtab)).
+
+Higher bilirubin (HR per doubling `r get_hr(hr_mi, "log2_bili")`), older age
+(`r get_hr(hr_mi, "age10")` per 10 years), lower albumin
+(`r get_hr(hr_mi, "albumin")` per 1 g/dL) and oedema despite diuretics
+(`r get_hr(hr_mi, "edemaDespite diuretics")`) were independently associated with
+death, as was longer prothrombin time. The prothrombin-time HR is large and imprecise
+(`r get_hr(hr_mi, "log2_protime")`) because a doubling of prothrombin time (for
+example, 10 to 20 seconds) is an extreme change. Over the observed interquartile range
+(`r fmt_num(quantile(r$protime, .25), 1)` to `r fmt_num(quantile(r$protime, .75), 1)`
+seconds) it corresponds to an HR of
+`r fmt_num(hr_mi$estimate[hr_mi$term == "log2_protime"]^log2(quantile(r$protime, .75) / quantile(r$protime, .25)), 2)`.
+Figure \@ref(fig:forest) shows the adjusted model.
+
+```{r coxtab}
+order_terms <- names(term_labels)[names(term_labels) %in% hr_mi$term]
+show <- function(tab) {
+  tab <- tab[match(order_terms, tab$term), ]
+  c(fmt_ci(tab$estimate, tab$conf.low, tab$conf.high), fmt_p(tab$p.value))
+}
+cox_df <- data.frame(Term = unname(term_labels[order_terms]))
+un <- tidy_cox(fit_un)
+cox_df$`Unadjusted HR (95% CI)` <- c(fmt_ci(un$estimate, un$conf.low, un$conf.high),
+                                     rep("", length(order_terms) - 1))
+mi_cols <- matrix(show(hr_mi), ncol = 2)
+cc_cols <- matrix(show(hr_cc), ncol = 2)
+cox_df$`HR (95% CI)` <- mi_cols[, 1]; cox_df$p <- mi_cols[, 2]
+cox_df$`HR (95% CI) ` <- cc_cols[, 1]; cox_df$`p ` <- cc_cols[, 2]
+kbl(cox_df, caption = "Cox proportional hazards models for death (transplant censored).",
+    align = "lccccc") |>
+  kable_classic(full_width = FALSE, html_font = "inherit") |>
+  add_header_above(c(" " = 1, "Primary" = 1,
+                     "Adjusted, multiple imputation" = 2,
+                     "Adjusted, complete case" = 2)) |>
+  row_spec(1, bold = TRUE) |>
+  footnote(general = sprintf(paste(
+    "Primary model: N = %d, %d deaths. Multiple-imputation model: N = %d,",
+    "%d deaths, %d imputations pooled by Rubin's rules. Complete-case model:",
+    "N = %d, %d deaths. HR = hazard ratio; CI = confidence interval."),
+    n_r, sum(r$death), n_r, sum(r$death), M, n_cc, ev_cc), general_title = "")
+```
+
+```{r forest, fig.width = 8, fig.height = 4.6, fig.cap = "Adjusted hazard ratios for death from the prespecified Cox model (multiple imputation, m = 20). Points are hazard ratios and horizontal lines 95% confidence intervals, on a log scale. The prothrombin-time interval extends beyond the axis and is truncated (arrow)."}
+fd <- hr_mi[match(order_terms, hr_mi$term), ]
+fd$label <- factor(term_labels[fd$term], levels = rev(term_labels[order_terms]))
+fd$is_trt <- fd$term == "armD-penicillamine"
+xmax <- 16
+fd$hi_plot <- pmin(fd$conf.high, xmax)
+fd$est_plot <- pmin(fd$estimate, xmax)
+fd$txt <- fmt_ci(fd$estimate, fd$conf.low, fd$conf.high)
+ggplot(fd, aes(y = label)) +
+  geom_vline(xintercept = 1, colour = "#9a9993", linewidth = 0.4) +
+  geom_segment(aes(x = conf.low, xend = hi_plot, yend = label,
+                   colour = is_trt), linewidth = 0.7,
+               arrow = NULL) +
+  geom_segment(data = subset(fd, conf.high > xmax),
+               aes(x = conf.low, xend = xmax, yend = label),
+               colour = ink, linewidth = 0.7,
+               arrow = arrow(length = unit(1.6, "mm"), type = "closed")) +
+  geom_point(aes(x = est_plot, colour = is_trt), size = 2.6, shape = 15) +
+  geom_text(aes(x = 26, label = txt), hjust = 0, size = 3.2, colour = ink2,
+            family = "sans") +
+  scale_x_log10(breaks = c(0.25, 0.5, 1, 2, 4, 8, 16),
+                labels = c("0.25", "0.5", "1", "2", "4", "8", "16"),
+                limits = c(0.2, 120), expand = c(0, 0)) +
+  scale_colour_manual(values = c(`FALSE` = ink, `TRUE` = col_dpca), guide = "none") +
+  coord_cartesian(clip = "off") +
+  labs(x = "Hazard ratio (log scale)", y = NULL) +
+  theme_pub + theme(panel.grid.major.y = element_blank(),
+                    plot.margin = margin(5, 10, 5, 5)) +
+  annotate("text", x = 26, y = length(order_terms) + 0.7, hjust = 0, size = 3.2,
+           fontface = "bold", label = "HR (95% CI)")
+```
+
+## Model diagnostics
+
+There was no evidence of non-proportional hazards for treatment (Schoenfeld test
+p = `r fmt_p(zph_un$table["arm", "p"])` in the primary model). In the adjusted model
+the global test was borderline (complete case p = `r fmt_p(zph_cc$table["GLOBAL", "p"])`;
+median across imputations p = `r fmt_p(median(zph_mi_global))`), driven mainly by
+prothrombin time (p = `r fmt_p(zph_cc$table["log2_protime", "p"])`; median across
+imputations `r fmt_p(median(zph_mi_protime))`). Residual plots (Appendix C) suggest
+its effect is strongest in the first two years, with a weaker and imprecisely
+estimated effect thereafter.
+
+As specified in the SAP, we refitted the adjusted model with a time-varying
+coefficient for log~2~ prothrombin time (interaction with log time). The interaction
+HR was `r get_hr(hr_tt, "tt(log2_protime)")` (p = `r get_p(hr_tt, "tt(log2_protime)")`),
+confirming a waning effect, but the treatment HR was unchanged at `r get_hr(hr_tt)`.
+Martingale-residual plots from a null model (Appendix D) clearly favoured log
+bilirubin over the raw scale. They also showed some curvature: risk was flat below a
+bilirubin of about 1 mg/dL, and the prothrombin-time and albumin curves bent at the
+extremes, where data are sparse. Because these plots are unadjusted, we checked
+functional form post hoc by replacing the linear terms for log bilirubin, albumin
+and log prothrombin time with penalised splines (3 df each) in the adjusted model.
+None of the non-linear components was significant (p = `r fmt_p(ps_nonlin_p[1])`,
+`r fmt_p(ps_nonlin_p[2])` and `r fmt_p(ps_nonlin_p[3])`), and the treatment HR was
+`r get_hr(hr_ps)`, so the prespecified linear forms were retained. Imputation diagnostics showed stable chains and imputed values within
+the range of observed data (Appendix E).
+
+## Sensitivity analyses
+
+All sensitivity analyses gave the same conclusion as the primary analysis
+(Table \@ref(tab:senstab)). For transplant-free survival the unadjusted HR was
+`r get_hr(hr_un_tx)` (log-rank p = `r fmt_p(lr_tx_p)`) and the adjusted HR
+`r get_hr(hr_mi_tx)`. In the competing-risks analysis, the 10-year cumulative
+incidence of death was `r pct(cr10$Death[cr10$arm == "D-penicillamine"])` with DPCA
+and `r pct(cr10$Death[cr10$arm == "Placebo"])` with placebo, and of transplant
+`r pct(cr10$Transplant[cr10$arm == "D-penicillamine"])` and
+`r pct(cr10$Transplant[cr10$arm == "Placebo"])` respectively
+(Figure \@ref(fig:cif)). Transplantation was infrequent and similar between arms,
+so censoring at transplant is unlikely to have biased the treatment comparison.
+
+```{r senstab}
+row_of <- function(name, tab, n, e) data.frame(
+  Analysis = name, N = n, Events = e,
+  `HR (95% CI)` = get_hr(tab), p = get_p(tab), check.names = FALSE)
+sens <- rbind(
+  row_of("Primary: unadjusted, death", hr_un, n_r, sum(r$death)),
+  row_of("Adjusted, multiple imputation, death", hr_mi, n_r, sum(r$death)),
+  row_of("Adjusted, complete case, death", hr_cc, n_cc, ev_cc),
+  row_of("Adjusted, time-varying prothrombin effect (MI), death", hr_tt, n_r, sum(r$death)),
+  row_of("Adjusted, spline covariate terms (complete case, post hoc), death",
+         hr_ps, fit_ps$n, fit_ps$nevent),
+  row_of("Unadjusted, death or transplant", hr_un_tx, n_r, sum(r$death_tx)),
+  row_of("Adjusted, multiple imputation, death or transplant", hr_mi_tx, n_r, sum(r$death_tx)),
+  row_of("Adjusted, complete case, death or transplant", hr_cc_tx,
+         fit_cc_tx$n, fit_cc_tx$nevent))
+kbl(sens, caption = "Treatment effect (D-penicillamine vs placebo) across primary and sensitivity analyses.",
+    align = "lrrcc", row.names = FALSE) |>
+  kable_classic(full_width = FALSE, html_font = "inherit") |>
+  row_spec(1, bold = TRUE)
+```
+
+```{r cif, fig.width = 8, fig.height = 4.4, fig.cap = "Cumulative incidence of death and of liver transplantation by arm, treating them as competing events (Aalen–Johansen estimator)."}
+cr_df <- do.call(rbind, lapply(seq_along(cr$strata), function(i) {
+  s <- cr[i, ]
+  st <- s$states
+  data.frame(arm = sub("arm=", "", names(cr$strata)[i]),
+             time = c(0, s$time),
+             Death = c(0, s$pstate[, match("Death", st)]),
+             Transplant = c(0, s$pstate[, match("Transplant", st)]))
+})) |>
+  pivot_longer(c(Death, Transplant), names_to = "event", values_to = "cif")
+cr_df$arm <- factor(cr_df$arm, levels = levels(r$arm))
+cr_df$event <- factor(cr_df$event, levels = c("Death", "Transplant"),
+                      labels = c("Death (before transplant)", "Liver transplant"))
+ggplot(cr_df, aes(time, cif, colour = arm)) +
+  geom_step(linewidth = 0.8) +
+  facet_wrap(~ event) +
+  scale_colour_manual(values = arm_cols) +
+  scale_y_continuous(labels = function(x) paste0(round(100 * x), "%"),
+                     limits = c(0, 0.7)) +
+  scale_x_continuous(breaks = seq(0, 12, 2), limits = c(0, 12.5)) +
+  labs(x = "Years since randomisation", y = "Cumulative incidence") +
+  theme_pub
+```
+
+# Discussion
+
+In this reanalysis of the Mayo Clinic trial, randomisation to D-penicillamine did not
+improve survival in primary biliary cholangitis. The primary hazard ratio was close to
+one, with a confidence interval that excludes large benefits. This finding held after
+adjustment for baseline prognostic factors, under alternative handling of missing data,
+for transplant-free survival, and in a competing-risks framework. It agrees with the
+original trial report and with later meta-analyses, which found no survival benefit of
+DPCA in PBC [4, 5].
+
+By contrast, baseline disease severity was strongly prognostic. Bilirubin, age, albumin,
+oedema and prothrombin time, the components of the Mayo risk score [1], each
+remained associated with death after mutual adjustment. The prognostic effect of
+prothrombin time appeared to weaken over time. That non-proportionality did not affect
+the treatment estimate, but analyses that use these data for long-term risk prediction
+should allow for it.
+
+**Strengths.** The analysis followed a prespecified plan, used the
+intention-to-treat population, applied scripted and logged data quality control, and
+reported diagnostics and sensitivity analyses alongside the primary result. Every
+number in this report is computed from code, so the full analysis can be reproduced
+from `run_all.R`.
+
+**Limitations.** The trial was moderately sized, so smaller treatment effects in either
+direction cannot be excluded. Treatment adherence and dose data are not available,
+so only intention-to-treat effects can be estimated. The dataset holds baseline
+measurements only, so changes in laboratory values over time could not be used.
+Multiple imputation relies on a missing-at-random assumption that cannot be verified,
+although missingness was low and confined mostly to auxiliary variables. Finally,
+transplantation changes the meaning of the death endpoint. We addressed this with
+cause-specific, composite and competing-risks analyses, which all agreed.
+
+# Deviations from the statistical analysis plan and QC notes
+
+1. **QC follow-up check.** The SAP did not specify numeric limits for follow-up time.
+   An initial single-threshold check (13 years) flagged one non-randomised patient
+   (id 325, 13.1 years). Before any outcome analysis, this was replaced with a
+   two-tier check: a hard limit of 15 years (FAIL) and a review flag above the nominal
+   12.5-year study span (WARN). The record was retained. This does not affect any
+   treatment comparison.
+2. **Derivation check added.** During dataset build, an ordering error in the
+   derivation of grouped histologic stage was found and corrected. A cross-check
+   against the source variable was then added to the build script, so the pipeline
+   now halts if derived and source values disagree.
+
+3. **Post hoc functional-form check.** The SAP specified martingale-residual plots
+   for functional form. Because the unadjusted plots showed some curvature, we added
+   a post hoc model with penalised splines for log bilirubin, albumin and log
+   prothrombin time. It is labelled post hoc wherever it is reported and did not
+   change any conclusion.
+
+There were no other deviations.
+
+# References
+
+<div id="refs" class="references">
+
+1. Dickson ER, Grambsch PM, Fleming TR, Fisher LD, Langworthy A.
+Prognosis in primary biliary cirrhosis: model for decision making.
+*Hepatology* 1989;10:1–7.
+
+2. Fleming TR, Harrington DP. *Counting Processes and Survival Analysis.*
+New York: Wiley; 1991.
+
+3. White IR, Royston P. Imputing missing covariate values for the Cox model.
+*Stat Med* 2009;28:1982–98.
+
+4. Dickson ER, Fleming TR, Wiesner RH, et al. Trial of penicillamine in
+advanced primary biliary cirrhosis. *N Engl J Med* 1985;312:1011–5.
+
+5. Gong Y, Klingenberg SL, Gluud C. D-penicillamine for primary biliary
+cirrhosis. *Cochrane Database Syst Rev* 2004;(4):CD004789.
+
+6. Therneau TM, Grambsch PM. *Modeling Survival Data: Extending the Cox Model.*
+New York: Springer; 2000.
+
+7. van Buuren S, Groothuis-Oudshoorn K. mice: Multivariate Imputation by Chained
+Equations in R. *J Stat Softw* 2011;45(3):1–67.
+
+</div>
+
+# Appendices {-}
+
+## Appendix A: Data quality control log {-}
+
+```{r qclog}
+qc_show <- qc_log[, c("id", "domain", "check", "n_flagged", "result", "detail")]
+names(qc_show) <- c("#", "Domain", "Check", "Flagged", "Result", "Detail")
+kbl(qc_show, caption = "Data quality control checks (output/qc_log.csv).",
+    row.names = FALSE) |>
+  kable_classic(full_width = TRUE, html_font = "inherit") |>
+  row_spec(which(qc_show$Result == "WARN"), background = "#fdf3e6") |>
+  row_spec(which(qc_show$Result == "FAIL"), background = "#fbe4e4")
+```
+
+## Appendix B: Analysis dataset dictionary {-}
+
+```{r dict}
+dict_show <- dict
+names(dict_show) <- c("Variable", "Label", "Type", "Derivation",
+                      "Missing (all 418)", "Missing (randomised)")
+kbl(dict_show, caption = "ADPBC data dictionary (data/data_dictionary.csv).",
+    row.names = FALSE) |>
+  kable_classic(full_width = TRUE, html_font = "inherit")
+```
+
+## Appendix C: Proportional hazards diagnostics {-}
+
+```{r zphtab}
+z <- as.data.frame(zph_cc$table)
+z$Term <- c("Treatment", "Age", "Sex", "Oedema", "Bilirubin (log2)", "Albumin",
+            "Prothrombin time (log2)", "Histologic stage", "Urine copper (log2)",
+            "AST (log2)", "Global")
+kbl(data.frame(Term = z$Term, `Chi-square` = fmt_num(z$chisq, 2), df = z$df,
+               p = fmt_p(z$p), check.names = FALSE),
+    caption = "Scaled Schoenfeld residual tests (complete-case adjusted model).",
+    align = "lrrr") |>
+  kable_classic(full_width = FALSE, html_font = "inherit")
+```
+
+```{r zphplot, fig.width = 8, fig.height = 6, fig.cap = "Scaled Schoenfeld residuals against time (Kaplan–Meier transformed scale) with smoothed estimate of the time-varying coefficient (solid) and ±2 SE bands (dashed). A flat line indicates proportional hazards."}
+op <- par(mfrow = c(2, 2), mar = c(4, 4, 2, 1), cex = 0.8, family = "sans")
+for (v in c("arm", "log2_bili", "log2_protime", "albumin")) {
+  plot(zph_cc, var = match(v, rownames(zph_cc$table)), resid = TRUE, se = TRUE,
+       col = col_dpca, lwd = 2,
+       xlab = "Years (Kaplan\u2013Meier transformed scale)")
+  abline(h = coef(fit_cc)[grep(v, names(coef(fit_cc)))[1]], col = "#9a9993", lty = 3)
+  title(main = c(arm = "Treatment", log2_bili = "Bilirubin (log2)",
+                 log2_protime = "Prothrombin time (log2)", albumin = "Albumin")[v],
+        font.main = 1, cex.main = 1)
+}
+par(op)
+```
+
+## Appendix D: Functional form of continuous covariates {-}
+
+```{r martingale, fig.width = 8, fig.height = 5.2, fig.cap = "Martingale residuals from a null Cox model plotted against each continuous covariate, with a loess smoother. Bilirubin is strongly non-linear on its original scale and much closer to linear on the log scale, apart from a flat region below about 1 mg/dL. Curvature at the extremes of prothrombin time and albumin reflects few observations; spline terms in the adjusted model showed no significant non-linearity (see Section 3.6)."}
+r$mres <- residuals(coxph(Surv(time_yr, death) ~ 1, data = r), type = "martingale")
+mf <- r |>
+  transmute(mres,
+            `Bilirubin, mg/dL` = bili, `log2 bilirubin` = log2_bili,
+            `Prothrombin time, s` = protime, `log2 prothrombin time` = log2_protime,
+            `Albumin, g/dL` = albumin, `Age, years` = age) |>
+  pivot_longer(-mres)
+mf$name <- factor(mf$name, levels = unique(mf$name))
+ggplot(mf, aes(value, mres)) +
+  geom_point(size = 0.9, alpha = 0.35, colour = ink2) +
+  geom_smooth(method = "loess", se = FALSE, colour = col_dpca, linewidth = 0.9,
+              formula = y ~ x, span = 0.8) +
+  facet_wrap(~ name, scales = "free_x", ncol = 3) +
+  labs(x = NULL, y = "Martingale residual") + theme_pub
+```
+
+## Appendix E: Multiple imputation diagnostics {-}
+
+Variables imputed: `r paste(imputed_vars, collapse = ", ")`.
+`r if (is.null(imp_logged)) "mice logged no events (no predictors were removed as constant or collinear)." else paste0("mice logged ", nrow(imp_logged), " event(s): ", paste(unique(paste(imp_logged$meth, imp_logged$out)), collapse = "; "), ".")`
+
+```{r trace, fig.width = 8, fig.height = 5, fig.cap = "Trace plots of the mean and standard deviation of imputed values across 20 iterations for each of the 20 chains. Well-mixed, trendless chains indicate convergence."}
+plot(imp, c("log2_chol", "log2_trig", "platelet", "log2_copper"), layout = c(4, 2))
+```
+
+```{r density, fig.width = 8, fig.height = 3.6, fig.cap = "Distribution of observed (blue) and imputed (red) values in each imputed dataset. Imputed densities for platelets are spiky because only four values are imputed per dataset; their location matches the observed distribution."}
+densityplot(imp, ~ log2_chol + log2_trig + platelet, layout = c(3, 1))
+```
+
+## Appendix F: Computational environment {-}
+
+```{r session, comment = ""}
+si <- sessionInfo()
+cat(si$R.version$version.string, "\n", "Platform: ", si$platform, "\n\n", sep = "")
+pk <- c("survival", "mice", "survminer", "ggplot2", "dplyr", "tidyr",
+        "kableExtra", "rmarkdown", "bookdown", "knitr")
+cat(paste(sprintf("%-12s %s", pk, sapply(pk, function(p) as.character(packageVersion(p)))),
+          collapse = "\n"))
+cat("\n\nMI seed: 20261002; m =", M, "; maxit = 20\n")
+```

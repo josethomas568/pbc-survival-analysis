@@ -1,0 +1,56 @@
+/* Publication-style report theme */
+body {
+  font-family: Georgia, "Times New Roman", "Liberation Serif", serif;
+  font-size: 16px;
+  line-height: 1.6;
+  color: #1b1b1b;
+  background: #fcfcfb;
+}
+.main-container { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+
+h1.title { font-size: 1.75em; font-weight: 700; line-height: 1.25; margin-top: 1.2em; }
+h3.subtitle { font-size: 1.05em; font-weight: 400; color: #52514e; font-style: italic; }
+h4.author, h4.date { font-size: 0.95em; font-weight: 400; color: #52514e; margin: 0.2em 0; }
+
+h1, h2, h3 { font-family: Georgia, serif; color: #111; }
+h1 { font-size: 1.35em; margin-top: 2em; border-bottom: 1px solid #d6d5d0; padding-bottom: 0.25em; }
+h2 { font-size: 1.12em; margin-top: 1.6em; }
+h3 { font-size: 1em; font-style: italic; }
+.header-section-number { margin-right: 0.4em; color: #52514e; }
+
+/* Structured summary box */
+.summary-box {
+  border-top: 2px solid #1b1b1b; border-bottom: 2px solid #1b1b1b;
+  padding: 0.6em 0 0.4em; margin: 1.5em 0 2em; font-size: 0.95em;
+}
+.summary-box p { margin: 0.45em 0; }
+.summary-box strong { font-variant: small-caps; letter-spacing: 0.02em; }
+
+/* Tables: three-line (booktabs) style */
+table { font-size: 0.85em; font-family: "Helvetica Neue", Arial, sans-serif;
+        border-collapse: collapse; margin: 0.5em auto 1.5em; }
+table caption, .table caption {
+  caption-side: top; text-align: left; color: #1b1b1b;
+  font-family: Georgia, serif; font-size: 1.05em; padding-bottom: 0.4em;
+}
+table thead th { border-top: 2px solid #1b1b1b !important;
+                 border-bottom: 1px solid #1b1b1b !important; font-weight: 600; }
+table tbody tr:last-child td { border-bottom: 2px solid #1b1b1b !important; }
+table td, table th { padding: 3px 10px !important; }
+table tfoot td { font-size: 0.9em; color: #52514e; border: none !important; }
+
+/* Figures */
+.figure, div.figure { margin: 1.2em 0 1.8em; text-align: center; }
+p.caption, .caption { font-size: 0.88em; color: #3a3a38; text-align: left;
+                      margin-top: 0.4em; }
+
+code { font-size: 0.86em; }
+pre { font-size: 0.8em; background: #f3f2ee; border: none; }
+.references p, #refs p { font-size: 0.9em; padding-left: 1.5em; text-indent: -1.5em; }
+
+@media print {
+  body { font-size: 11pt; background: #fff; }
+  .main-container { max-width: none; }
+  h1 { page-break-after: avoid; }
+  .figure, table { page-break-inside: avoid; }
+}

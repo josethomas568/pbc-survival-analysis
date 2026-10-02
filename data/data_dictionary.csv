@@ -1,0 +1,35 @@
+"variable","label","type","derivation","n_missing_all","n_missing_rand"
+"id","Patient identifier","integer","Copied from source",0,0
+"randomised","Randomised trial participant (TRUE) vs non-randomised follow-up cohort","logical","!is.na(trt)",0,0
+"arm","Randomised treatment arm","factor","trt (2 = Placebo [ref], 1 = DPCA)",106,0
+"time_days","Days from registration to death, transplant or last contact","integer","time",0,0
+"time_yr","Years from registration (days / 365.25)","numeric","time / 365.25",0,0
+"status_raw","Original status code (0 censored, 1 transplant, 2 dead)","integer","status",0,0
+"death","Primary endpoint: death (1) vs censored incl. transplant (0)","integer","status == 2",0,0
+"death_tx","Secondary endpoint: death or liver transplant (1) vs censored (0)","integer","status %in% c(1, 2)",0,0
+"status_cr","Competing-risks status","factor","status",0,0
+"age","Age at registration (years)","numeric","Copied from source",0,0
+"age10","Age at registration (per 10 years)","numeric","age / 10",0,0
+"sex","Sex","factor","Copied from source",0,0
+"ascites","Ascites present","factor","Copied from source",106,0
+"hepato","Hepatomegaly present","factor","Copied from source",106,0
+"spiders","Spider angiomata present","factor","Copied from source",106,0
+"edema","Oedema","factor","Copied from source",0,0
+"stage_grp","Histologic stage, grouped (1-2 / 3 / 4)","factor","stage (1 and 2 combined; n = 16 in stage 1)",6,0
+"stage","Histologic stage (1-4)","factor","Copied from source",6,0
+"bili","Serum bilirubin (mg/dL)","numeric","Copied from source",0,0
+"albumin","Serum albumin (g/dL)","numeric","Copied from source",0,0
+"protime","Prothrombin time (s)","numeric","Copied from source",2,0
+"copper","Urine copper (ug/day)","integer","Copied from source",108,2
+"alk.phos","Alkaline phosphatase (U/L)","numeric","Copied from source",106,0
+"ast","Aspartate aminotransferase (U/mL)","numeric","Copied from source",106,0
+"chol","Serum cholesterol (mg/dL)","integer","Copied from source",134,28
+"trig","Triglycerides (mg/dL)","integer","Copied from source",136,30
+"platelet","Platelet count (x10^3/mm^3)","integer","Copied from source",11,4
+"log2_bili","log2 serum bilirubin","numeric","log2(bili)",0,0
+"log2_protime","log2 prothrombin time","numeric","log2(protime)",2,0
+"log2_copper","log2 urine copper","numeric","log2(copper)",108,2
+"log2_ast","log2 AST","numeric","log2(ast)",106,0
+"log2_alkphos","log2 alkaline phosphatase","numeric","log2(alk.phos)",106,0
+"log2_chol","log2 serum cholesterol","numeric","log2(chol)",134,28
+"log2_trig","log2 triglycerides","numeric","log2(trig)",136,30
