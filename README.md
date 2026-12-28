@@ -4,6 +4,11 @@ Reanalysis of the Mayo Clinic randomised trial of D-penicillamine vs placebo in
 primary biliary cholangitis (`survival::pbc`), run as a regulated-style analysis:
 plan first, scripted QC, documented analysis dataset, then a publication-style report.
 
+**Result:** the drug did not improve survival (hazard ratio 1.06, 95% CI 0.75–1.50; adjusted 0.99, 0.67–1.45).
+Bilirubin, age, albumin, oedema and prothrombin time are the strongest predictors of death.
+
+The full report is [`output/pbc_report.html`](output/pbc_report.html). Download it and open it in a browser.
+
 ## Run it
 
 ```r
@@ -37,9 +42,6 @@ Runtime is about 30 seconds.
   Schoenfeld and martingale diagnostics; multiple imputation (mice, m = 20, Nelson–Aalen
   cumulative hazard in the imputation model); complete-case, composite-endpoint,
   time-varying-coefficient and competing-risks sensitivity analyses.
-- **Result:** no survival benefit of D-penicillamine (HR 1.06, 95% CI 0.75–1.50;
-  adjusted 0.99, 0.67–1.45). Bilirubin, age, albumin, oedema and prothrombin time
-  are the dominant prognostic factors.
 
 Deviations from the SAP (a refined QC threshold and a post hoc spline check) are
 listed in Section 5 of the report.
